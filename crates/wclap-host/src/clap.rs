@@ -102,6 +102,13 @@ pub mod host_webview {
     pub const SIZE: usize = 4;
 }
 
+/// `clap_plugin_note_ports` — `count(plugin, is_input) -> u32` at 0,
+/// `get` at 4. A plugin that declares a note input port takes notes.
+pub const EXT_NOTE_PORTS: &[u8] = b"clap.note-ports\0";
+pub mod note_ports {
+    pub const COUNT: usize = 0;
+}
+
 pub const EXT_LATENCY: &[u8] = b"clap.latency\0";
 
 pub mod latency {

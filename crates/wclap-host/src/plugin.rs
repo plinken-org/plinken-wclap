@@ -901,6 +901,47 @@ pub extern "C" fn pluginStart(
     }
 }
 
+/// `pluginNoteInputs(pluginHandle) -> u32`
+///
+/// How many note input ports the plugin declares (`clap.note-ports`,
+/// `count(plugin, is_input = true)`); 0 when it has no such extension.
+/// An instrument has one, and so does an effect that is played or cued by
+/// notes. An embedder asks before it routes notes to a plugin that is not
+/// an instrument; ask when a chain is built, not per block: it calls into
+/// the plugin twice.
+#[no_mangle]
+pub extern "C" fn pluginNoteInputs(plugin_handle: u32) -> u32 {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        let Some(p) = try_get(plugin_handle) else {
+            return 0;
+        };
+        let (inst, plugin_ptr) = (p.instance_handle, p.plugin_ptr);
+        let ext = plugin_get_extension(inst, plugin_ptr, clap::EXT_NOTE_PORTS);
+        if ext == 0 {
+            return 0;
+        }
+        let mut args2 = [0u8; SLOT_SIZE * 2];
+        write_arg_u32((&mut args2[0..SLOT_SIZE]).try_into().unwrap(), plugin_ptr);
+        write_arg_u32((&mut args2[SLOT_SIZE..]).try_into().unwrap(), 1);
+        let mut result = [0u8; SLOT_SIZE];
+        call32(
+            inst,
+            ext + clap::note_ports::COUNT as u32,
+            1,
+            result.as_mut_ptr(),
+            args2.as_ptr(),
+            2,
+        );
+        read_result_u32(&result)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = plugin_handle;
+        0
+    }
+}
+
 /// `pluginAcceptEvent(pluginHandle, bytesHandle) -> u32`
 ///
 /// Page or upstream plugin queued a CLAP event for this plugin. We hold

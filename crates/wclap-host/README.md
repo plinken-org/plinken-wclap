@@ -50,6 +50,7 @@ The authoritative source for the import shapes is [`vendor/wclap-host-js/cpp/wcl
 - **Audio**: `pluginProcess`.
 - **Transport**: `hostTransportSlot`. Returns the address, in the host's own memory, of one 112-byte slot: a `u32` present flag at 0, four bytes of padding, then a 104-byte `clap_event_transport` at 8. An embedder writes the slot before a block and `pluginProcess` hands every plugin that transport with the same single copy that already carried `frames_count`: no event list, no allocation, no extra hop into the plugin. With the flag at 0, which is how the slot starts, `clap_process.transport` is null and plugins run as in a host with no timeline. A Rust embedder that links this crate calls `transport::set_transport` instead.
 - **Info**: `pluginGetInfo`, `getInfo`.
+- **Notes**: `pluginNoteInputs`. How many note input ports a plugin declares through `clap.note-ports`; 0 for a plugin without the extension. An embedder asks it when it builds a chain, to know whether an effect takes notes (an instrument always does). It is not for the audio path: it calls into the plugin.
 - **Params**: `pluginSetParam`, `pluginGetParam`, `pluginGetParams`, `pluginParamsFlush`.
 - **State**: `pluginSaveState`, `pluginLoadState`.
 - **Events / UI**: `pluginAcceptEvent`, `pluginMessage`, `pluginGetResource`.
