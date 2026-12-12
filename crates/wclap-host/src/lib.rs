@@ -21,6 +21,7 @@ mod clap;
 mod host_stubs;
 mod host;
 mod plugin;
+pub mod transport;
 mod wclap_instance;
 
 // The wclap-host-js loader calls `_initialize()` when the host doesn't import

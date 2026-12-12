@@ -38,10 +38,15 @@ pub(crate) struct Plugin {
     pub(crate) instance_handle: u32,
     pub(crate) hosted_handle: u32,
     pub(crate) plugin_ptr: u32,
-    /// `clap_process_t` allocated in plugin memory by `pluginStart`. Same
+    /// `clap_process_t` allocated in plugin memory by `pluginStart`,
+    /// followed by room for the block's `clap_event_transport`. The same
     /// struct is reused every block; `pluginProcess` only mutates
-    /// `frames_count`.
+    /// `frames_count` and `transport`.
     pub(crate) process_ptr: u32,
+    /// The host's copy of that struct as `pluginStart` built it, so a
+    /// block's `frames_count`, transport pointer and transport reach the
+    /// plugin in one copy.
+    pub(crate) process_shadow: [u8; crate::clap::process::SIZE],
     /// `clap.webview/3` extension pointer, populated lazily by
     /// `pluginGetInfo`. Zero if the plugin doesn't advertise the extension.
     pub(crate) webview_ext_ptr: u32,
@@ -490,6 +495,7 @@ pub extern "C" fn createPlugin(hosted_handle: u32, plugin_id_bytes: u32) -> u32 
                 hosted_handle,
                 plugin_ptr: 0, // patched after factory.create_plugin
                 process_ptr: 0,
+                process_shadow: [0; crate::clap::process::SIZE],
                 webview_ext_ptr: 0,
                 params_ext_ptr: 0,
                 host_webview_struct_ptr,
@@ -804,15 +810,22 @@ pub extern "C" fn pluginStart(
             memcpyToOther32(inst, out_events_ptr, ev.as_ptr(), ev.len() as u32);
         }
 
-        // 5. Build clap_process struct.
-        let process_ptr = malloc32(inst, clap::process::SIZE as u32);
+        // 5. Build clap_process struct. The block's clap_event_transport
+        // lives right behind it, in the same allocation: the struct is 40
+        // bytes, so the transport keeps its 8-byte alignment, and one copy
+        // per block covers both.
+        let process_ptr = malloc32(
+            inst,
+            (clap::process::SIZE + clap::event_transport::SIZE) as u32,
+        );
+        let mut proc = [0u8; clap::process::SIZE];
         {
-            let mut proc = [0u8; clap::process::SIZE];
             // steady_time = -1 (CLAP convention: unset)
             proc[clap::process::STEADY_TIME..clap::process::STEADY_TIME + 8]
                 .copy_from_slice(&(-1i64).to_le_bytes());
-            // frames_count set per-block by pluginProcess.
-            // transport = 0 (no transport at M1)
+            // frames_count and transport are set per block by
+            // pluginProcess; transport stays null until the embedder
+            // supplies one (crate::transport).
             proc[clap::process::AUDIO_INPUTS..clap::process::AUDIO_INPUTS + 4]
                 .copy_from_slice(&audio_inputs.to_le_bytes());
             proc[clap::process::AUDIO_OUTPUTS..clap::process::AUDIO_OUTPUTS + 4]
@@ -828,6 +841,7 @@ pub extern "C" fn pluginStart(
             memcpyToOther32(inst, process_ptr, proc.as_ptr(), proc.len() as u32);
         }
         get(plugin_handle).process_ptr = process_ptr;
+        get(plugin_handle).process_shadow = proc;
 
         // 6. plugin.activate(plugin, sample_rate, min_frames, max_frames).
         let mut args4 = [0u8; SLOT_SIZE * 4];
@@ -910,17 +924,18 @@ pub extern "C" fn pluginAcceptEvent(plugin_handle: u32, bytes_handle: u32) -> u3
 
 /// `pluginProcess(pluginHandle, framesCount) -> process_status`
 ///
-/// Per-block: stamp `framesCount` into the `clap_process` struct (other
-/// fields are stable from `pluginStart`), marshal any queued events into
+/// Per-block: stamp `framesCount` and the embedder's transport into the
+/// `clap_process` struct (other fields are stable from `pluginStart`),
+/// marshal any queued events into
 /// plugin memory so the plugin can read them via `clap_input_events`,
 /// call `clap_plugin.process`, return the plugin's status int unchanged.
 #[no_mangle]
 pub extern "C" fn pluginProcess(plugin_handle: u32, frames_count: u32) -> u32 {
     #[cfg(target_arch = "wasm32")]
     unsafe {
-        let (inst, plugin_ptr, process_ptr) = {
+        let (inst, plugin_ptr, process_ptr, process_shadow) = {
             let p = get(plugin_handle);
-            (p.instance_handle, p.plugin_ptr, p.process_ptr)
+            (p.instance_handle, p.plugin_ptr, p.process_ptr, p.process_shadow)
         };
         if process_ptr == 0 {
             return 0; // not started yet
@@ -940,14 +955,26 @@ pub extern "C" fn pluginProcess(plugin_handle: u32, frames_count: u32) -> u32 {
         }
         get(plugin_handle).current_event_ptrs = ptrs;
 
-        // Patch frames_count.
-        let fc = frames_count.to_le_bytes();
-        memcpyToOther32(
-            inst,
-            process_ptr + clap::process::FRAMES_COUNT as u32,
-            fc.as_ptr(),
-            4,
-        );
+        // This block's clap_process: frames_count, and the transport the
+        // embedder set for it. With one, the pointer names the room behind
+        // the struct and the transport is written there; without, it is
+        // null. Either way it is one copy into plugin memory, as it was
+        // when only frames_count changed.
+        const PROCESS: usize = clap::process::SIZE;
+        let mut block = [0u8; PROCESS + clap::event_transport::SIZE];
+        block[..PROCESS].copy_from_slice(&process_shadow);
+        block[clap::process::FRAMES_COUNT..clap::process::FRAMES_COUNT + 4]
+            .copy_from_slice(&frames_count.to_le_bytes());
+        let len = match crate::transport::current() {
+            Some(transport) => {
+                block[clap::process::TRANSPORT..clap::process::TRANSPORT + 4]
+                    .copy_from_slice(&(process_ptr + PROCESS as u32).to_le_bytes());
+                block[PROCESS..].copy_from_slice(&transport);
+                block.len()
+            }
+            None => PROCESS,
+        };
+        memcpyToOther32(inst, process_ptr, block.as_ptr(), len as u32);
 
         // plugin.process(plugin, &process)
         let mut args2 = [0u8; SLOT_SIZE * 2];

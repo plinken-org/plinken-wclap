@@ -232,8 +232,9 @@ pub mod audio_buffer {
 }
 
 pub mod process {
-    //! `wclap_process` — passed once into `clap_plugin.process`. M1 host
-    //! reuses the same struct every block, mutating only `frames_count`.
+    //! `wclap_process` — passed once into `clap_plugin.process`. The host
+    //! reuses the same struct every block, mutating only `frames_count` and
+    //! `transport`.
     //! Events come in/out via empty `clap_input_events` / `clap_output_events`
     //! stubs that are no-ops at M1.
     pub const STEADY_TIME: usize = 0; // i64
@@ -246,6 +247,15 @@ pub mod process {
     pub const IN_EVENTS: usize = 32;
     pub const OUT_EVENTS: usize = 36;
     pub const SIZE: usize = 40;
+}
+
+pub mod event_transport {
+    //! `clap_event_transport` — what `clap_process.transport` points at:
+    //! the song position, tempo and play state for the block. It holds no
+    //! pointers, so its 104 bytes are the same on wasm32 and natively. The
+    //! embedder encodes it (see `crate::transport`); this crate only
+    //! carries the bytes into plugin memory.
+    pub const SIZE: usize = 104;
 }
 
 pub mod input_events {

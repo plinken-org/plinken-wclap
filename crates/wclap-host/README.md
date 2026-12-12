@@ -48,6 +48,7 @@ The authoritative source for the import shapes is [`vendor/wclap-host-js/cpp/wcl
 - **Bytes channel**: `createBytes`, `resizeBytes`, `getBytesData`, `getBytesLength`. CBOR-encoded payloads cross the JS/wasm boundary through this channel.
 - **Lifecycle**: `makeHosted`, `createPlugin`, `pluginStart`, `pluginMainThread`.
 - **Audio**: `pluginProcess`.
+- **Transport**: `hostTransportSlot`. Returns the address, in the host's own memory, of one 112-byte slot: a `u32` present flag at 0, four bytes of padding, then a 104-byte `clap_event_transport` at 8. An embedder writes the slot before a block and `pluginProcess` hands every plugin that transport with the same single copy that already carried `frames_count`: no event list, no allocation, no extra hop into the plugin. With the flag at 0, which is how the slot starts, `clap_process.transport` is null and plugins run as in a host with no timeline. A Rust embedder that links this crate calls `transport::set_transport` instead.
 - **Info**: `pluginGetInfo`, `getInfo`.
 - **Params**: `pluginSetParam`, `pluginGetParam`, `pluginGetParams`, `pluginParamsFlush`.
 - **State**: `pluginSaveState`, `pluginLoadState`.
